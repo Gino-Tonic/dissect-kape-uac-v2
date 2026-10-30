@@ -1,0 +1,21 @@
+services:
+  dissect:
+    build: .
+    image: local/dissect-triage-jsonl:latest
+    volumes:
+      - ./evidence:/evidence:ro
+      - ./output:/output
+    environment:
+      SOURCE: ${SOURCE:-}
+      HOSTNAME_OVERRIDE: ${HOSTNAME_OVERRIDE:-}
+      OVERWRITE: ${OVERWRITE:-0}
+      TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-1800}
+      MODE: ${MODE:-discover}
+      FUNCTIONS: ${FUNCTIONS:-}
+      MAX_FILES: ${MAX_FILES:-1000000}
+      MAX_UNPACK_BYTES: ${MAX_UNPACK_BYTES:-214748364800}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    network_mode: none

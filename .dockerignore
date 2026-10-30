@@ -1,0 +1,4 @@
+evidence/
+output/
+.git/
+__pycache__/

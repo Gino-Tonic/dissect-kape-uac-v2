@@ -1,0 +1,13 @@
+# Forensic inputs and generated outputs
+evidence/
+output/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Local agent and credential metadata
+.agents/
+.aws/
+.codex/
+
