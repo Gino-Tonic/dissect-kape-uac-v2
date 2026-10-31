@@ -1,4 +1,6 @@
-evidence/
-output/
+raw_evidence/*
+!raw_evidence/README.md
+processed_jsonl_evidence/*
+!processed_jsonl_evidence/README.md
 .git/
 __pycache__/

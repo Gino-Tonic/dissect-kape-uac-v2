@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,6 +37,9 @@ def discover():
     p = subprocess.run(command, capture_output=True, text=True, timeout=120)
     (OUT / 'logs' / 'discovery.stdout').write_text(p.stdout)
     (OUT / 'logs' / 'discovery.stderr').write_text(p.stderr)
+    if p.stderr:
+        for line in p.stderr.splitlines():
+            print(f'[discovery] {line}', file=sys.stderr, flush=True)
     if p.returncode:
         raise RuntimeError(f'Discovery exited {p.returncode}; inspect logs/discovery.stderr')
 
@@ -56,13 +60,33 @@ def run_one(name):
     status = 'ok'
     rc = None
     with path.open('wb') as output, log.open('wb') as errors:
+        def relay_errors(pipe):
+            """Copy parser diagnostics to both its file and Docker stderr."""
+            for line in iter(pipe.readline, b''):
+                errors.write(line)
+                errors.flush()
+                sys.stderr.buffer.write(f'[{name}] '.encode() + line)
+                sys.stderr.buffer.flush()
+            pipe.close()
+
         try:
-            proc = subprocess.run(command, stdout=output, stderr=errors, timeout=TIMEOUT)
+            proc = subprocess.Popen(command, stdout=output, stderr=subprocess.PIPE)
+            relay = threading.Thread(target=relay_errors, args=(proc.stderr,), daemon=True)
+            relay.start()
+            try:
+                rc = proc.wait(timeout=TIMEOUT)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                status = 'timeout'
+                print(f'[{name}] timed out after {TIMEOUT} seconds', file=sys.stderr, flush=True)
+            relay.join()
             rc = proc.returncode
-            if rc:
+            if rc and status != 'timeout':
                 status = 'error'
-        except subprocess.TimeoutExpired:
-            status = 'timeout'
+        except OSError as e:
+            status = 'error'
+            print(f'[{name}] failed to start: {e}', file=sys.stderr, flush=True)
     records = descriptors = malformed = 0
     # -j produces recorddescriptor metadata in addition to record objects.
     with path.open('rb') as f:

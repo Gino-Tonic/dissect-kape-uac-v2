@@ -2,14 +2,15 @@ services:
   dissect:
     build: .
     image: local/dissect-triage-jsonl:latest
+    restart: unless-stopped
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     volumes:
-      - ./evidence:/evidence:ro
-      - ./output:/output
+      - ./raw_evidence:/raw_evidence
+      - ./processed_jsonl_evidence:/processed_jsonl_evidence
     environment:
-      SOURCE: ${SOURCE:-}
       HOSTNAME_OVERRIDE: ${HOSTNAME_OVERRIDE:-}
-      OVERWRITE: ${OVERWRITE:-0}
       TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-1800}
+      POLL_SECONDS: ${POLL_SECONDS:-10}
       MODE: ${MODE:-discover}
       FUNCTIONS: ${FUNCTIONS:-}
       MAX_FILES: ${MAX_FILES:-1000000}

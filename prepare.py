@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Detect collection archive, safely unpack, and invoke Dissect exporter."""
-import json, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
+"""Continuously detect collection archives, safely unpack, and invoke Dissect."""
+import json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
 from pathlib import Path, PurePosixPath
 
-EVIDENCE = Path('/evidence')
-OUTPUT = Path('/output')
+EVIDENCE = Path(os.getenv('RAW_EVIDENCE', '/raw_evidence'))
+OUTPUT = Path(os.getenv('PROCESSED_EVIDENCE', '/processed_jsonl_evidence'))
 MAX_FILES = int(os.getenv('MAX_FILES', '1000000'))
 MAX_BYTES = int(os.getenv('MAX_UNPACK_BYTES', str(200 * 1024**3)))
+POLL_SECONDS = max(1.0, float(os.getenv('POLL_SECONDS', '10')))
 KAPE_NAME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{6}_(.+?)_KAPE\.zip$', re.I)
 
 def safe_host(s):
@@ -126,31 +127,31 @@ def detect(path):
         return 'uac', safe_host(path.name if path != EVIDENCE else os.getenv('HOSTNAME_OVERRIDE', 'unknown-uac'))
     raise ValueError(f'Cannot identify collection: {path}')
 
-def choose_source():
-    explicit = os.getenv('SOURCE', '').strip()
-    if explicit:
-        p = EVIDENCE / explicit
-        if not p.resolve().is_relative_to(EVIDENCE.resolve()): raise ValueError('SOURCE must be within /evidence')
-        if not p.exists(): raise FileNotFoundError(p)
-        return p
-    files = [p for p in EVIDENCE.iterdir() if p.is_file() and (zipfile.is_zipfile(p) or tarfile.is_tarfile(p))]
-    if len(files) == 1: return files[0]
-    if len(files) > 1: raise ValueError('Multiple archives found: set SOURCE=archive-name')
-    return EVIDENCE
+def output_name(source, host):
+    """Return a stable, source-specific directory name to avoid host collisions."""
+    return safe_host(source.name or host)
 
-def main():
-    source = choose_source()
+def output_is_complete(dest, source):
+    """Recognize a completed prior run after a crash before input deletion."""
+    try:
+        metadata = json.loads((dest / 'source.json').read_text())
+        manifest = json.loads((dest / 'manifest.json').read_text())
+        return metadata.get('source_name') == source.name and bool(manifest.get('finished_at'))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+def process(source):
     kind, host = detect(source)
     host = safe_host(os.getenv('HOSTNAME_OVERRIDE') or host)
-    if host.startswith('unknown-'):
-        raise ValueError('Cannot determine hostname for unpacked collection; set HOSTNAME_OVERRIDE')
-    dest = OUTPUT / host
-    if dest.exists() and (dest / 'manifest.json').exists() and os.getenv('OVERWRITE') != '1':
-        raise ValueError(f'{dest} already contains a manifest; set OVERWRITE=1 to rerun')
-    (dest / 'jsonl').mkdir(parents=True, exist_ok=True)
-    (dest / 'logs').mkdir(parents=True, exist_ok=True)
+    final_dest = OUTPUT / output_name(source, host)
+    if final_dest.exists():
+        if output_is_complete(final_dest, source):
+            print(f'Completed output already exists for {source.name}; finishing input removal', flush=True)
+            return
+        raise ValueError(f'Output already exists: {final_dest}; move it aside to reprocess {source.name}')
+    work_dest = Path(tempfile.mkdtemp(prefix=f'.{final_dest.name}.processing-', dir=OUTPUT))
     with tempfile.TemporaryDirectory(prefix='dissect-evidence-') as tmp:
-        if source.is_file():
+        try:
             target = Path(tmp) / 'collection'; target.mkdir()
             count, size = unpack(source, target)
             print(f'Extracted {count} files ({size} bytes) from {source.name}', flush=True)
@@ -158,16 +159,59 @@ def main():
             children = [p for p in target.iterdir() if p.name not in ('__MACOSX',)]
             if len(children) == 1 and children[0].is_dir() and not (target / 'C').exists():
                 target = children[0]
-        else:
-            target = source
-        meta = {'collection': kind, 'hostname': host, 'source': str(source), 'extracted': source.is_file()}
-        (dest / 'source.json').write_text(json.dumps(meta, indent=2))
-        env = dict(os.environ, TARGET=str(target), OUTPUT=str(dest), COLLECTION=kind)
-        print(f'Collection={kind} hostname={host} target={target} output={dest}', flush=True)
-        return subprocess.call([sys.executable, '/work/parse.py'], env=env)
+            meta = {'collection': kind, 'hostname': host, 'source_name': source.name, 'extracted': True}
+            (work_dest / 'source.json').write_text(json.dumps(meta, indent=2))
+            env = dict(os.environ, TARGET=str(target), OUTPUT=str(work_dest), COLLECTION=kind)
+            print(f'Collection={kind} hostname={host} target={target} output={final_dest}', flush=True)
+            rc = subprocess.call([sys.executable, '/work/parse.py'], env=env)
+            if rc:
+                raise RuntimeError(f'Parser exited with status {rc}')
+            work_dest.rename(final_dest)
+        except Exception:
+            shutil.rmtree(work_dest, ignore_errors=True)
+            raise
+
+def archive_signature(path):
+    """Cheap signature used to wait until an incoming copy has stopped changing."""
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns
+
+def main():
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    observed = {}
+    print(f'Watching {EVIDENCE} for KAPE/UAC archives every {POLL_SECONDS:g}s', flush=True)
+    while True:
+        present = set()
+        for source in sorted(EVIDENCE.iterdir()):
+            if (not source.is_file() or source.name.startswith('.')
+                    or source.name.lower() == 'readme.md'):
+                continue
+            present.add(source)
+            try:
+                signature = archive_signature(source)
+            except FileNotFoundError:
+                continue
+            if observed.get(source) != signature:
+                observed[source] = signature
+                continue
+            try:
+                # Identification is deliberately delayed until the file is stable,
+                # since ZIP central directories are written at the end of a copy.
+                detect(source)
+                process(source)
+                source.unlink()
+                observed.pop(source, None)
+                print(f'Processed and removed {source.name}', flush=True)
+            except Exception as e:
+                print(f'Failed {source.name}: {e}; leaving it for retry', file=sys.stderr, flush=True)
+        for missing in set(observed) - present:
+            observed.pop(missing, None)
+        if os.getenv('RUN_ONCE') == '1':
+            return 0
+        time.sleep(POLL_SECONDS)
 
 if __name__ == '__main__':
     try: sys.exit(main())
-    except Exception as e:
-        print(f'Preparation failed: {e}', file=sys.stderr)
-        sys.exit(2)
+    except KeyboardInterrupt:
+        print('Stopped', flush=True)

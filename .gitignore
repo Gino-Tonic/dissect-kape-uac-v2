@@ -1,6 +1,8 @@
 # Forensic inputs and generated outputs
-evidence/
-output/
+raw_evidence/*
+!raw_evidence/README.md
+processed_jsonl_evidence/*
+!processed_jsonl_evidence/README.md
 
 # Python caches
 __pycache__/
