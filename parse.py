@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Best-effort Dissect record-function exporter. Not a completeness guarantee."""
 import json
+import importlib.metadata
 import os
 import re
 import subprocess
@@ -31,6 +32,17 @@ def safe_name(name):
     return re.sub(r'[^a-zA-Z0-9_.-]+', '_', name)[:160]
 
 
+def dependency_versions():
+    """Capture parser versions needed to reproduce or report upstream errors."""
+    versions = {}
+    for distribution in ('dissect', 'dissect.target', 'dissect.ntfs', 'flow.record'):
+        try:
+            versions[distribution] = importlib.metadata.version(distribution)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return versions
+
+
 def discover():
     """Discover record-producing functions from Dissect's textual plugin listing."""
     command = ['target-query', TARGET, '-l']
@@ -55,6 +67,7 @@ def discover():
 def run_one(name):
     path = OUT / 'jsonl' / (safe_name(name) + '.jsonl')
     log = OUT / 'logs' / (safe_name(name) + '.stderr.log')
+    started_at = utcnow()
     start = time.monotonic()
     command = ['target-query', TARGET, '-f', name, '-j', '--no-cache']
     status = 'ok'
@@ -105,18 +118,22 @@ def run_one(name):
                 malformed += 1
     if malformed:
         status = 'invalid_output' if status == 'ok' else status
+    if records and status in ('error', 'timeout'):
+        status = 'partial'
     if records == 0 and status == 'ok':
         status = 'empty'
     return dict(function=name, status=status, exit_code=rc, records=records,
                 descriptors=descriptors, other_or_invalid_lines=malformed,
+                started_at=started_at, finished_at=utcnow(),
                 duration_seconds=round(time.monotonic() - start, 2),
-                output=str(path), stderr=str(log))
+                output=str(path.relative_to(OUT)), stderr=str(log.relative_to(OUT)))
 
 
 def main():
     (OUT / 'jsonl').mkdir(parents=True, exist_ok=True)
     (OUT / 'logs').mkdir(parents=True, exist_ok=True)
-    manifest = {'started_at': utcnow(), 'target': TARGET, 'collection': COLLECTION, 'mode': MODE, 'runs': []}
+    manifest = {'started_at': utcnow(), 'target': TARGET, 'collection': COLLECTION,
+                'mode': MODE, 'dependency_versions': dependency_versions(), 'runs': []}
     if MODE == 'discover':
         try:
             names = discover()
@@ -134,9 +151,12 @@ def main():
     if os.getenv('FUNCTIONS'):
         names = [x.strip() for x in os.environ['FUNCTIONS'].split(',') if x.strip()]
     # Avoid full filesystem enumeration by default; can be explicitly requested.
-    skip = {'walkfs', 'walk', 'hash', 'yara', 'find', 'scrape', 'carve'}
+    skip = {'walkfs', 'walk', 'hash', 'yara', 'find', 'scrape', 'carve', 'envfile'}
     if not os.getenv('FUNCTIONS'):
-        names = [x for x in names if x.split('.')[-1] not in skip]
+        names = [x for x in names
+                 if x.split('.')[-1] not in skip
+                 and not x.startswith('example_')
+                 and not x.startswith('example_namespace.')]
     names = sorted(set(names))
     manifest['functions'] = names
     for idx, name in enumerate(names, 1):
@@ -147,10 +167,15 @@ def main():
         (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2))
         print(f"  {result['status']}: {result['records']} records", flush=True)
     manifest['finished_at'] = utcnow()
+    manifest['failed_functions'] = failed = sum(
+        x['status'] not in ('ok', 'empty') for x in manifest['runs'])
     (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2))
-    failed = sum(x['status'] not in ('ok', 'empty') for x in manifest['runs'])
     print(f'Finished: {len(names)} functions; {failed} errors; manifest at {OUT}/manifest.json')
-    return 1 if failed else 0
+    # Individual plugins are best-effort: their errors and stderr are already
+    # retained in the manifest and logs. Do not discard every successful JSONL
+    # result because one discovered plugin was incompatible with the target.
+    # Operators that require all plugins to succeed can opt back into strict mode.
+    return 1 if failed and os.getenv('FAIL_ON_PLUGIN_ERROR') == '1' else 0
 
 
 if __name__ == '__main__':

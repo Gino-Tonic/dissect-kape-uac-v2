@@ -5,8 +5,8 @@ services:
     restart: unless-stopped
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     volumes:
-      - ./raw_evidence:/raw_evidence
-      - ./processed_jsonl_evidence:/processed_jsonl_evidence
+      - ./evidence_raw:/evidence_raw
+      - ./evidence_processed:/evidence_processed
     environment:
       HOSTNAME_OVERRIDE: ${HOSTNAME_OVERRIDE:-}
       TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-1800}
@@ -15,6 +15,7 @@ services:
       FUNCTIONS: ${FUNCTIONS:-}
       MAX_FILES: ${MAX_FILES:-1000000}
       MAX_UNPACK_BYTES: ${MAX_UNPACK_BYTES:-214748364800}
+      FAIL_ON_PLUGIN_ERROR: ${FAIL_ON_PLUGIN_ERROR:-0}
     security_opt:
       - no-new-privileges:true
     cap_drop:

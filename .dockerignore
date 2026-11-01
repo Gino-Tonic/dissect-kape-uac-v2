@@ -1,6 +1,6 @@
-raw_evidence/*
-!raw_evidence/README.md
-processed_jsonl_evidence/*
-!processed_jsonl_evidence/README.md
+evidence_raw/*
+!evidence_raw/README.md
+evidence_processed/*
+!evidence_processed/README.md
 .git/
 __pycache__/

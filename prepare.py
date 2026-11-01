@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Continuously detect collection archives, safely unpack, and invoke Dissect."""
-import json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
+import json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, zipfile
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-EVIDENCE = Path(os.getenv('RAW_EVIDENCE', '/raw_evidence'))
-OUTPUT = Path(os.getenv('PROCESSED_EVIDENCE', '/processed_jsonl_evidence'))
+EVIDENCE = Path(os.getenv('RAW_EVIDENCE', '/evidence_raw'))
+OUTPUT = Path(os.getenv('PROCESSED_EVIDENCE', '/evidence_processed'))
 MAX_FILES = int(os.getenv('MAX_FILES', '1000000'))
 MAX_BYTES = int(os.getenv('MAX_UNPACK_BYTES', str(200 * 1024**3)))
 POLL_SECONDS = max(1.0, float(os.getenv('POLL_SECONDS', '10')))
@@ -76,17 +77,44 @@ def create_tar_links(links, dest):
 def unpack(archive, dest):
     total = count = 0
     if zipfile.is_zipfile(archive):
+        files = []
+        destinations = set()
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
                 p = valid_member(info.filename)
                 if (info.external_attr >> 16) & 0o170000 == 0o120000:
                     raise ValueError(f'Symlink in ZIP: {info.filename}')
                 if info.is_dir(): continue
+                key = tuple(p.parts)
+                if key in destinations:
+                    raise ValueError(f'Duplicate ZIP member: {info.filename}')
+                destinations.add(key)
+                files.append(p)
                 count += 1; total += info.file_size
                 if count > MAX_FILES or total > MAX_BYTES: raise ValueError('Archive extraction limits exceeded')
-                target = dest.joinpath(*p.parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(info) as src, target.open('wb') as dst: shutil.copyfileobj(src, dst)
+
+        # Python 3.12's zipfile cannot decode KAPE archives that use method 9
+        # (Deflate64). Validate all metadata above, then let 7-Zip perform the
+        # decompression and CRC checks in one process.
+        seven_zip = next((path for name in ('7zz', '7z', '7za', '7zr')
+                          if (path := shutil.which(name))), None)
+        if not seven_zip:
+            raise RuntimeError('7-Zip executable not found in the container')
+        command = [seven_zip, 'x', '-bd', '-bb0', '-y', '-aoa', f'-o{dest}', '--', str(archive)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip().splitlines()
+            raise ValueError(f'7-Zip extraction failed ({result.returncode}): {detail[-1] if detail else "unknown error"}')
+
+        # Ensure the external extractor produced only the validated regular
+        # files and did not materialize a link or special filesystem object.
+        for p in files:
+            target = dest.joinpath(*p.parts)
+            if target.is_symlink() or not target.is_file():
+                raise ValueError(f'Invalid extracted ZIP member: {str(p)!r}')
+        for target in dest.rglob('*'):
+            if target.is_symlink() or not (target.is_file() or target.is_dir()):
+                raise ValueError(f'Invalid extracted ZIP object: {target.relative_to(dest)!s}')
     elif tarfile.is_tarfile(archive):
         links = []
         with tarfile.open(archive, 'r:*') as t:
@@ -129,7 +157,12 @@ def detect(path):
 
 def output_name(source, host):
     """Return a stable, source-specific directory name to avoid host collisions."""
-    return safe_host(source.name or host)
+    name = source.name or host
+    for suffix in ('.tar.gz', '.tar.bz2', '.tar.xz', '.tgz', '.zip', '.tar'):
+        if name.lower().endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return safe_host(name)
 
 def output_is_complete(dest, source):
     """Recognize a completed prior run after a crash before input deletion."""
@@ -139,6 +172,18 @@ def output_is_complete(dest, source):
         return metadata.get('source_name') == source.name and bool(manifest.get('finished_at'))
     except (OSError, ValueError, AttributeError):
         return False
+
+def log_service_failure(source, error):
+    """Persist fatal attempt failures outside disposable staging directories."""
+    event = {
+        'timestamp': datetime.now(timezone.utc).isoformat(),
+        'source_name': source.name,
+        'error_type': type(error).__name__,
+        'error': str(error),
+        'traceback': traceback.format_exc(),
+    }
+    with (OUTPUT / '_service_errors.jsonl').open('a') as f:
+        f.write(json.dumps(event) + '\n')
 
 def process(source):
     kind, host = detect(source)
@@ -163,9 +208,30 @@ def process(source):
             (work_dest / 'source.json').write_text(json.dumps(meta, indent=2))
             env = dict(os.environ, TARGET=str(target), OUTPUT=str(work_dest), COLLECTION=kind)
             print(f'Collection={kind} hostname={host} target={target} output={final_dest}', flush=True)
-            rc = subprocess.call([sys.executable, '/work/parse.py'], env=env)
+            logs = work_dest / 'logs'
+            logs.mkdir(exist_ok=True)
+            # Keep one chronological transcript in addition to the structured
+            # manifest and individual plugin stderr files. Relay it to Docker
+            # logs at the same time so interactive behavior is unchanged.
+            with (logs / 'processing.log').open('wb') as transcript:
+                parser = subprocess.Popen(
+                    [sys.executable, '/work/parse.py'], env=env,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                for line in iter(parser.stdout.readline, b''):
+                    timestamp = datetime.now(timezone.utc).isoformat().encode()
+                    rendered = b'[' + timestamp + b'] ' + line
+                    transcript.write(rendered)
+                    transcript.flush()
+                    sys.stdout.buffer.write(rendered)
+                    sys.stdout.buffer.flush()
+                parser.stdout.close()
+                rc = parser.wait()
             if rc:
-                raise RuntimeError(f'Parser exited with status {rc}')
+                tail = (logs / 'processing.log').read_text(errors='replace').splitlines()[-50:]
+                detail = '\n'.join(tail)
+                raise RuntimeError(
+                    f'Parser exited with status {rc}' +
+                    (f'; final log lines:\n{detail}' if detail else ''))
             work_dest.rename(final_dest)
         except Exception:
             shutil.rmtree(work_dest, ignore_errors=True)
@@ -180,6 +246,7 @@ def main():
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     observed = {}
+    reported_failures = {}
     print(f'Watching {EVIDENCE} for KAPE/UAC archives every {POLL_SECONDS:g}s', flush=True)
     while True:
         present = set()
@@ -202,11 +269,20 @@ def main():
                 process(source)
                 source.unlink()
                 observed.pop(source, None)
+                reported_failures.pop(source, None)
                 print(f'Processed and removed {source.name}', flush=True)
             except Exception as e:
+                failure = (signature, type(e).__name__, str(e))
+                if reported_failures.get(source) != failure:
+                    try:
+                        log_service_failure(source, e)
+                    except Exception as log_error:
+                        print(f'Could not persist failure log: {log_error}', file=sys.stderr, flush=True)
+                    reported_failures[source] = failure
                 print(f'Failed {source.name}: {e}; leaving it for retry', file=sys.stderr, flush=True)
         for missing in set(observed) - present:
             observed.pop(missing, None)
+            reported_failures.pop(missing, None)
         if os.getenv('RUN_ONCE') == '1':
             return 0
         time.sleep(POLL_SECONDS)
