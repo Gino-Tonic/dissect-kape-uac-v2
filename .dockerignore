@@ -2,5 +2,6 @@ evidence_raw/*
 !evidence_raw/README.md
 evidence_processed/*
 !evidence_processed/README.md
+test_data/
 .git/
 __pycache__/

@@ -1,0 +1,4 @@
+dissect==3.22
+dissect.target==3.25.1
+dissect.ntfs==3.16
+flow.record==3.21

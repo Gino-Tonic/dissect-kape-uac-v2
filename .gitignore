@@ -4,6 +4,7 @@
 !/evidence_raw/README.md
 /evidence_processed/**
 !/evidence_processed/README.md
+/test_data/**
 
 # Python caches
 __pycache__/

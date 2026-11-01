@@ -24,3 +24,32 @@ Individual plugin failures do not discard an otherwise successful collection. Re
 Archives are extracted to container temporary storage. Ensure adequate free Docker storage. UAC archive layouts vary; inspect `manifest.json` and `logs/` to validate loader detection and parser coverage. Extraction refuses path traversal and archives exceeding configured count/size limits; TAR links are accepted only when they remain inside the extraction root. Dissect's plugin listing is not a guarantee of artifact coverage.
 
 KAPE ZIPs using either standard Deflate or Deflate64 (ZIP method 9) are supported.
+
+## Code layout
+
+- `prepare.py` watches for stable inputs and manages retries.
+- `archive_utils.py` validates, identifies, and extracts archives.
+- `processing.py` runs one collection through atomic extraction and parsing.
+- `parse.py` discovers artifact functions and writes JSONL results.
+
+Runtime versions are pinned in `requirements.txt` for reproducible builds.
+
+## Tests
+
+Run the fast suite inside the image so 7-Zip is available:
+
+```bash
+docker compose build dissect
+docker compose run --rm --no-deps -v "$PWD:/src:ro" -w /src \
+  --entrypoint python dissect -m unittest discover -s tests -v
+```
+
+The large archives under `test_data/` are ignored by Git. Run their opt-in
+metadata tests by mounting that directory read-only:
+
+```bash
+docker compose run --rm --no-deps \
+  -e RUN_REAL_DATA_TESTS=1 -e TEST_DATA=/test_data \
+  -v "$PWD:/src:ro" -v "$PWD/test_data:/test_data:ro" -w /src \
+  --entrypoint python dissect -m unittest tests.test_real_data -v
+```
