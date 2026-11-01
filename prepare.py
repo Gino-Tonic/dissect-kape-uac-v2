@@ -12,11 +12,13 @@ POLL_SECONDS = max(1.0, float(os.getenv('POLL_SECONDS', '10')))
 KAPE_NAME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{6}_(.+?)_KAPE\.zip$', re.I)
 
 def safe_host(s):
+    """Sanitize a hostname or source label for use in a directory name."""
     s = re.sub(r'[^A-Za-z0-9_.-]', '_', s.strip()).strip('._-')
     if not s or s in ('.', '..'): raise ValueError('Invalid hostname')
     return s[:120]
 
 def valid_member(name):
+    """Validate and normalize an archive member path."""
     p = PurePosixPath(name.replace('\\', '/'))
     if p.is_absolute() or '..' in p.parts or not p.parts or ':' in p.parts[0]:
         raise ValueError(f'Unsafe archive path: {name!r}')
@@ -75,6 +77,7 @@ def create_tar_links(links, dest):
         hardlinks = pending
 
 def unpack(archive, dest):
+    """Safely extract a supported archive and return its file count and size."""
     total = count = 0
     if zipfile.is_zipfile(archive):
         files = []
@@ -138,6 +141,7 @@ def unpack(archive, dest):
     return count, total
 
 def detect(path):
+    """Identify a collection as KAPE or UAC and derive its host label."""
     name = path.name
     match = KAPE_NAME.match(name)
     if match: return 'kape', safe_host(match.group(1))
@@ -186,6 +190,7 @@ def log_service_failure(source, error):
         f.write(json.dumps(event) + '\n')
 
 def process(source):
+    """Extract, parse, and atomically publish one evidence archive."""
     kind, host = detect(source)
     host = safe_host(os.getenv('HOSTNAME_OVERRIDE') or host)
     final_dest = OUTPUT / output_name(source, host)
@@ -243,6 +248,11 @@ def archive_signature(path):
     return stat.st_size, stat.st_mtime_ns
 
 def main():
+    """Watch for stable evidence archives and process them sequentially.
+
+    Successful inputs are removed after atomic publication; failures remain in
+    place for retry and are recorded once per unchanged source file.
+    """
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     observed = {}

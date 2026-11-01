@@ -1,8 +1,9 @@
-# Forensic inputs and generated outputs
-evidence_raw/*
-!evidence_raw/README.md
-evidence_processed/*
-!evidence_processed/README.md
+# Forensic inputs and generated outputs may contain sensitive data.
+# Ignore everything in both evidence directories except their README files.
+/evidence_raw/**
+!/evidence_raw/README.md
+/evidence_processed/**
+!/evidence_processed/README.md
 
 # Python caches
 __pycache__/

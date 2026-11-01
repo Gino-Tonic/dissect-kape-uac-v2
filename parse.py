@@ -25,10 +25,12 @@ DEFAULT = ['usnjrnl', 'mft', 'evtx', 'prefetch', 'runkeys', 'amcache',
 
 
 def utcnow():
+    """Return the current UTC time in ISO-8601 format."""
     return datetime.now(timezone.utc).isoformat()
 
 
 def safe_name(name):
+    """Sanitize a plugin name for use as a filename."""
     return re.sub(r'[^a-zA-Z0-9_.-]+', '_', name)[:160]
 
 
@@ -65,6 +67,7 @@ def discover():
 
 
 def run_one(name):
+    """Run one Dissect function and summarize its JSONL output."""
     path = OUT / 'jsonl' / (safe_name(name) + '.jsonl')
     log = OUT / 'logs' / (safe_name(name) + '.stderr.log')
     started_at = utcnow()
@@ -130,6 +133,11 @@ def run_one(name):
 
 
 def main():
+    """Select and run Dissect record functions for one extracted collection.
+
+    Results, diagnostics, timings, dependency versions, and partial failures
+    are written incrementally to an auditable manifest and per-plugin files.
+    """
     (OUT / 'jsonl').mkdir(parents=True, exist_ok=True)
     (OUT / 'logs').mkdir(parents=True, exist_ok=True)
     manifest = {'started_at': utcnow(), 'target': TARGET, 'collection': COLLECTION,
