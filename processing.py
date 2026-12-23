@@ -9,15 +9,19 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from archive_utils import detect, output_name, safe_host, unpack
+from archive_utils import KAPE_NAME, output_name, safe_host, unpack
 
 
-def output_is_complete(dest, source):
+def output_is_complete(dest, source, collection=None):
     """Recognize a completed run after a crash before input deletion."""
     try:
         metadata = json.loads((dest / "source.json").read_text())
         manifest = json.loads((dest / "manifest.json").read_text())
-        return metadata.get("source_name") == source.name and bool(manifest.get("finished_at"))
+        return (
+            metadata.get("source_name") == source.name
+            and (collection is None or metadata.get("collection") == collection)
+            and bool(manifest.get("finished_at"))
+        )
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -60,14 +64,15 @@ def run_parser(target, work_dest, collection, parser_path, environment=None):
 
 
 def process_collection(source, output, max_files, max_bytes, parser_path,
-                       evidence_root=None, hostname_override=None, environment=None):
+                       *, collection, hostname_override=None, environment=None):
     """Extract, parse, and atomically publish one evidence archive."""
     output.mkdir(parents=True, exist_ok=True)
-    collection, host = detect(source, evidence_root, hostname_override)
+    match = KAPE_NAME.match(source.name) if collection == "kape" else None
+    host = match.group(1) if match else output_name(source, source.stem)
     host = safe_host(hostname_override or host)
     final_dest = output / output_name(source, host)
     if final_dest.exists():
-        if output_is_complete(final_dest, source):
+        if output_is_complete(final_dest, source, collection):
             print(f"Completed output already exists for {source.name}; finishing input removal", flush=True)
             return final_dest
         raise ValueError(f"Output already exists: {final_dest}; move it aside to reprocess {source.name}")

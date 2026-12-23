@@ -9,12 +9,12 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from archive_utils import detect
 from processing import process_collection
 
 
-EVIDENCE = Path(os.getenv("RAW_EVIDENCE", "/evidence_raw"))
-OUTPUT = Path(os.getenv("PROCESSED_EVIDENCE", "/evidence_processed"))
+TRIAGE_RAW = Path(os.getenv("RAW_EVIDENCE", "./triage_raw"))
+OUTPUT = Path(os.getenv("PROCESSED_EVIDENCE", "./triage_processed"))
+COLLECTORS = ("kape", "uac", "velociraptor")
 MAX_FILES = int(os.getenv("MAX_FILES", "1000000"))
 MAX_BYTES = int(os.getenv("MAX_UNPACK_BYTES", str(200 * 1024**3)))
 POLL_SECONDS = max(1.0, float(os.getenv("POLL_SECONDS", "10")))
@@ -26,6 +26,7 @@ def log_service_failure(source, error):
     event = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "source_name": source.name,
+        "collection": source.parent.name,
         "error_type": type(error).__name__,
         "error": str(error),
         "traceback": traceback.format_exc(),
@@ -52,13 +53,15 @@ def main():
     Successful inputs are removed after atomic publication; failures remain in
     place for retry and are recorded once per unchanged source file.
     """
-    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    folders = [TRIAGE_RAW / collector for collector in COLLECTORS]
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     observed = {}
     reported_failures = {}
-    print(f"Watching {EVIDENCE} for KAPE/UAC archives every {POLL_SECONDS:g}s", flush=True)
+    print(f"Watching {TRIAGE_RAW} ({', '.join(COLLECTORS)}) every {POLL_SECONDS:g}s", flush=True)
     while True:
-        sources = candidate_files(EVIDENCE)
+        sources = [source for folder in folders for source in candidate_files(folder)]
         present = set(sources)
         for source in sources:
             try:
@@ -69,14 +72,13 @@ def main():
                 observed[source] = signature
                 continue
             try:
-                detect(source, EVIDENCE, os.getenv("HOSTNAME_OVERRIDE") or None)
                 process_collection(
                     source=source,
                     output=OUTPUT,
                     max_files=MAX_FILES,
                     max_bytes=MAX_BYTES,
                     parser_path=PARSER_PATH,
-                    evidence_root=EVIDENCE,
+                    collection=source.parent.name,
                     hostname_override=os.getenv("HOSTNAME_OVERRIDE") or None,
                 )
                 source.unlink()

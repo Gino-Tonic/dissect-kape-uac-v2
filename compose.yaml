@@ -5,9 +5,11 @@ services:
     restart: unless-stopped
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     volumes:
-      - ./evidence_raw:/evidence_raw
-      - ./evidence_processed:/evidence_processed
+      - ./triage_raw:/triage_raw
+      - ./triage_processed:/triage_processed
     environment:
+      RAW_EVIDENCE: /triage_raw
+      PROCESSED_EVIDENCE: /triage_processed
       HOSTNAME_OVERRIDE: ${HOSTNAME_OVERRIDE:-}
       TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-1800}
       POLL_SECONDS: ${POLL_SECONDS:-10}

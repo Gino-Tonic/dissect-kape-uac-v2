@@ -1,4 +1,4 @@
-"""Tests for archive validation, extraction, and detection."""
+"""Tests for archive validation, extraction, and naming."""
 
 import io
 import tarfile
@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from archive_utils import detect, extract_tar, extract_zip, output_name, safe_host, valid_member
+from archive_utils import extract_tar, output_name, safe_host, unpack, valid_member
 
 
 class ArchiveUtilsTests(unittest.TestCase):
@@ -29,12 +29,12 @@ class ArchiveUtilsTests(unittest.TestCase):
         """Extract a validated ZIP and verify its resulting inventory."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            archive = root / "sample.zip"
+            archive = root / "sample.ZIP"
             destination = root / "out"
             destination.mkdir()
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
                 output.writestr("C/Windows/test.txt", b"test data")
-            self.assertEqual(extract_zip(archive, destination, 10, 1024), (1, 9))
+            self.assertEqual(unpack(archive, destination, 10, 1024), (1, 9))
             self.assertEqual((destination / "C/Windows/test.txt").read_bytes(), b"test data")
 
     def test_tar_duplicate_is_rejected(self):
@@ -50,20 +50,18 @@ class ArchiveUtilsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate TAR member"):
                 extract_tar(archive, root / "out", 10, 1024)
 
-    def test_detect_collections(self):
-        """Detect representative KAPE ZIP and UAC TAR layouts."""
+    def test_unpack_tar_gz(self):
+        """Route a compressed TAR to the TAR extractor."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            kape = root / "2026-01-01T010203_HOST_KAPE.zip"
-            with zipfile.ZipFile(kape, "w") as output:
-                output.writestr("C/Windows/test.txt", b"x")
             uac = root / "host.tar.gz"
             with tarfile.open(uac, "w:gz") as output:
                 info = tarfile.TarInfo("[root]/var/log/test")
                 info.size = 1
                 output.addfile(info, io.BytesIO(b"x"))
-            self.assertEqual(detect(kape), ("kape", "HOST"))
-            self.assertEqual(detect(uac), ("uac", "host"))
+            destination = root / "out"
+            self.assertEqual(unpack(uac, destination, 10, 1024), (1, 1))
+            self.assertEqual((destination / "[root]/var/log/test").read_bytes(), b"x")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,7 @@
 # Forensic inputs and generated outputs may contain sensitive data.
-# Ignore everything in both evidence directories except their README files.
+# Keep legacy evidence paths ignored during migration.
 /evidence_raw/**
-!/evidence_raw/README.md
 /evidence_processed/**
-!/evidence_processed/README.md
 /test_data/**
 
 # Python caches
@@ -15,3 +13,14 @@ __pycache__/
 .aws/
 .codex/
 
+
+/triage_raw/**
+!/triage_raw/README.md
+!/triage_raw/kape/
+!/triage_raw/kape/.gitkeep
+!/triage_raw/uac/
+!/triage_raw/uac/.gitkeep
+!/triage_raw/velociraptor/
+!/triage_raw/velociraptor/.gitkeep
+/triage_processed/**
+!/triage_processed/README.md

@@ -1,4 +1,4 @@
-"""Archive validation, extraction, and collection identification helpers."""
+"""Archive naming, validation, and extraction helpers."""
 
 import os
 import re
@@ -10,7 +10,8 @@ from pathlib import Path, PurePosixPath
 
 
 KAPE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{6}_(.+?)_KAPE\.zip$", re.I)
-ARCHIVE_SUFFIXES = (".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip", ".tar")
+TAR_SUFFIXES = (".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tar")
+ARCHIVE_SUFFIXES = (".zip", *TAR_SUFFIXES)
 
 
 def safe_host(value):
@@ -167,34 +168,12 @@ def extract_tar(archive, dest, max_files, max_bytes):
 
 def unpack(archive, dest, max_files, max_bytes):
     """Safely extract a supported archive and return its count and size."""
-    if zipfile.is_zipfile(archive):
+    name = archive.name.lower()
+    if name.endswith(".zip"):
         return extract_zip(archive, dest, max_files, max_bytes)
-    if tarfile.is_tarfile(archive):
+    if name.endswith(TAR_SUFFIXES):
         return extract_tar(archive, dest, max_files, max_bytes)
-    raise ValueError("Not a supported ZIP/TAR archive")
-
-
-def detect(path, evidence_root=None, hostname_override=None):
-    """Identify a collection as KAPE or UAC and derive its host label."""
-    name = path.name
-    match = KAPE_NAME.match(name)
-    if match:
-        return "kape", safe_host(match.group(1))
-    if path.is_file() and zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as zip_archive:
-            names = [entry.filename.lower() for entry in zip_archive.infolist()[:50000]]
-        if any(re.search(r"(^|/)c/(windows|users|\$extend)(/|$)", entry) for entry in names):
-            return "kape", safe_host(path.stem)
-        if any("uac" in entry or "live_response" in entry for entry in names[:100]):
-            return "uac", safe_host(path.stem)
-    if path.is_file() and tarfile.is_tarfile(path):
-        stem = re.sub(r"(?i)(\.tar\.gz|\.tgz|\.tar\.xz|\.tar\.bz2|\.tar)$", "", name)
-        return "uac", safe_host(stem)
-    if path.is_dir():
-        default = "unknown-kape" if (path / "C").is_dir() else "unknown-uac"
-        host = hostname_override or (default if path == evidence_root else path.name)
-        return ("kape" if (path / "C").is_dir() else "uac"), safe_host(host)
-    raise ValueError(f"Cannot identify collection: {path}")
+    raise ValueError(f"Unsupported archive extension: {archive.name}")
 
 
 def output_name(source, host):

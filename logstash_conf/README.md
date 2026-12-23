@@ -1,6 +1,6 @@
 # Logstash normalization
 
-`pipeline.conf` reads completed JSONL files from `/evidence_processed/*/jsonl/`, drops record-descriptor lines, parses each record, and maps common fields into ECS. Mount `evidence_processed` read-only at `/evidence_processed` in the Logstash container and persist Logstash's data directory so its file input sincedb survives restarts.
+`pipeline.conf` reads completed JSONL files from `/triage_processed/*/jsonl/`, drops record-descriptor lines, parses each record, and maps common fields into ECS. Mount `triage_processed` read-only at `/triage_processed` in the Logstash container and persist Logstash's data directory so its file input sincedb survives restarts.
 
 The pipeline retains the original event fields unless it explicitly renames them. Collection-specific record metadata is placed under `dissect.*`. It maps common event, process, user, host, file, registry, and time fields. `@timestamp` uses the original record's `ts`; separate execution intervals, file timestamps, registry last-write times, and parser generation time keep their distinct meanings.
 

@@ -1,7 +1,4 @@
-evidence_raw/*
-!evidence_raw/README.md
-evidence_processed/*
-!evidence_processed/README.md
-test_data/
-.git/
-__pycache__/
+triage_raw
+triage_processed
+evidence_raw
+evidence_processed
