@@ -10,11 +10,11 @@ sudo docker compose up -d --build dissect
 
 Place each archive directly in its collector folder.
 
-| Folder | Input |
-| --- | --- |
-| `triage_raw/kape/` | KAPE ZIP, including Deflate64 |
-| `triage_raw/uac/` | UAC TAR or ZIP |
-| `triage_raw/velociraptor/` | Velociraptor ZIP with uploaded files |
+| Folder | Input | Remarks |
+| --- | --- | --- |
+| `triage_raw/kape/` | KAPE ZIP, including Deflate64 | |
+| `triage_raw/uac/` | UAC TAR or ZIP | |
+| `triage_raw/velociraptor/` | Velociraptor ZIP with uploaded files | Export a `windows.triage.target` collection. |
 
 The watcher waits for each upload to settle before processing it. After publishing the result, it moves the original into `triage_raw/archive/`. If that filename is already present, the watcher keeps the new copy in a separate subfolder. Failed archives stay in place and are skipped across restarts. Replace a failed file to submit a corrected copy.
 
