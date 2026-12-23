@@ -9,7 +9,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from archive_utils import KAPE_NAME, output_name, safe_host, unpack
+from triage_archives import KAPE_NAME, output_name, safe_host, unpack
 
 
 def output_is_complete(dest, source, collection=None):

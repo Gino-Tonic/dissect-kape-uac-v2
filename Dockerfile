@@ -5,6 +5,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /work
 COPY requirements.txt /work/
-RUN python -m pip install --no-cache-dir --requirement requirements.txt
-COPY archive_utils.py processing.py parse.py prepare.py /work/
-ENTRYPOINT ["python", "/work/prepare.py"]
+RUN python -m pip install --no-cache-dir --requirement requirements.txt \
+    && python -m pip check
+COPY triage_archives.py process_collection.py parse_artifacts.py watch_triage.py /work/
+ENTRYPOINT ["python", "/work/watch_triage.py"]
