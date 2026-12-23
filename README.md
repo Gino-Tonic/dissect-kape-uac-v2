@@ -1,6 +1,7 @@
-# Dissect triage archives to JSONL
+# Triage parsing using Dissect to output JSONL
 
 This project watches for triage archives and writes artifact records as JSONL. It is built on [Dissect](https://github.com/fox-it/dissect), the digital forensics toolkit developed by Fox-IT.
+Intent is to ingest jsonl into ELK for analysis
 
 ## Run
 
@@ -22,10 +23,17 @@ The watcher waits for each upload to settle before processing it. After publishi
 
 Each completed result appears in `triage_processed/<archive-name>/` with `jsonl/`, `logs/`, `manifest.json`, and `source.json`. Move an existing result aside before reprocessing its archive.
 
-The image build installs and checks the Python dependencies. On startup, the watcher checks the pinned packages, 7-Zip, and `target-query`, then creates any missing collector directories. Compose defaults to UID/GID `1000:1000`. If you removed the two bind-mount roots, recreate them as your host user with `mkdir -p triage_raw triage_processed` before starting Compose. See [compose.yaml](compose.yaml) for UID/GID, polling, parser, and extraction settings.
+The image build installs and checks the Python dependencies. 
+On startup, the watcher checks the pinned packages, 7-Zip, and `target-query`, then creates any missing collector directories. 
+
+Compose defaults to UID/GID `1000:1000`. If you removed the two bind-mount roots, recreate them as your host user with `mkdir -p triage_raw triage_processed` before starting Compose. See [compose.yaml](compose.yaml) for UID/GID, polling, parser, and extraction settings.
 
 If upgrading from the old layout, stop the old service and move pending inputs from `evidence_raw/` into their collector folders. Move existing results from `evidence_processed/` into `triage_processed/`.
 
 ## Logging
 
-Follow live processing with `sudo docker compose logs -f dissect`. For completed runs, see `logs/processing.log` and check `failed_functions` in `manifest.json`. Archive failures are logged in `triage_processed/_service_errors.jsonl`.
+Follow live processing with `sudo docker compose logs -f dissect`. 
+
+For completed runs, see `logs/processing.log` and check `failed_functions` in `manifest.json`. 
+
+Archive failures are logged in `triage_processed/_service_errors.jsonl`.
