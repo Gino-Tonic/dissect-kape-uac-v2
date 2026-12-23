@@ -6,4 +6,4 @@ Place each archive directly in its collector folder. The folder determines the c
 - `uac/` accepts UAC TAR and ZIP archives.
 - `velociraptor/` accepts Velociraptor collection ZIP archives with uploaded files.
 
-The service processes stable archives and removes each one after successful completion.
+The service moves each successfully processed archive into `archive/`. Failed inputs stay in their collector folders.

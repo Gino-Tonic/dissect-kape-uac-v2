@@ -13,7 +13,7 @@ from triage_archives import KAPE_NAME, output_name, safe_host, unpack
 
 
 def output_is_complete(dest, source, collection=None):
-    """Recognize a completed run after a crash before input deletion."""
+    """Recognize a completed run after a crash before the input was archived."""
     try:
         metadata = json.loads((dest / "source.json").read_text())
         manifest = json.loads((dest / "manifest.json").read_text())
@@ -73,7 +73,7 @@ def process_collection(source, output, max_files, max_bytes, parser_path,
     final_dest = output / output_name(source, host)
     if final_dest.exists():
         if output_is_complete(final_dest, source, collection):
-            print(f"Completed output already exists for {source.name}; finishing input removal", flush=True)
+            print(f"Completed output already exists for {source.name}; archiving input", flush=True)
             return final_dest
         raise ValueError(f"Output already exists: {final_dest}; move it aside to reprocess {source.name}")
 

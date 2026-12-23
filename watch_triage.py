@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import time
 import traceback
 from datetime import datetime, timezone
@@ -43,7 +44,7 @@ def preflight():
         raise RuntimeError("Both 7-Zip and target-query must be available on PATH")
 
     folders = [TRIAGE_RAW / collector for collector in COLLECTORS]
-    for folder in [*folders, OUTPUT]:
+    for folder in [*folders, TRIAGE_RAW / "archive", OUTPUT]:
         folder.mkdir(parents=True, exist_ok=True)
         if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
             raise PermissionError(f"Cannot read and write {folder}; check the bind mount and UID/GID")
@@ -96,10 +97,19 @@ def candidate_files(root):
             if path.is_file() and not path.name.startswith(".") and path.name.lower() != "readme.md"]
 
 
+def archive_input(source, archive_root):
+    """Move a processed input, preserving any earlier file with the same name."""
+    destination = archive_root / source.name
+    if destination.exists() or destination.is_symlink():
+        duplicate_dir = Path(tempfile.mkdtemp(prefix="duplicate-", dir=archive_root))
+        destination = duplicate_dir / source.name
+    return source.rename(destination)
+
+
 def main():
     """Watch for stable archives and process them sequentially.
 
-    Successful inputs are removed after atomic publication. Failed inputs stay
+    Successful inputs are archived after atomic publication. Failed inputs stay
     in place and are skipped while their signatures match the failure log.
     """
     try:
@@ -108,6 +118,7 @@ def main():
         print(f"Preflight failed: {error}", file=sys.stderr, flush=True)
         return 1
     observed = {}
+    archive_root = TRIAGE_RAW / "archive"
     failure_log = OUTPUT / "_service_errors.jsonl"
     failures = load_failures(failure_log)
     print(f"Watching {TRIAGE_RAW} ({', '.join(COLLECTORS)}) every {POLL_SECONDS:g}s", flush=True)
@@ -135,9 +146,9 @@ def main():
                     collection=source.parent.name,
                     hostname_override=os.getenv("HOSTNAME_OVERRIDE") or None,
                 )
-                source.unlink()
+                archived = archive_input(source, archive_root)
                 observed.pop(source, None)
-                print(f"Processed and removed {source.name}", flush=True)
+                print(f"Processed and archived {source.name} at {archived}", flush=True)
             except Exception as error:
                 failures[key] = signature
                 try:
